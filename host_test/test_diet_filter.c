@@ -1,0 +1,110 @@
+/*
+ * test_diet_filter.c — 펌웨어 diet_filter.c 를 PC(gcc)에서 검증하는 호스트 테스트
+ * =============================================================================
+ * 사용법 (PC):
+ *   cd firmware/host_test
+ *   make            # gcc 로 test_diet_filter 실행 (RECEIPT_DIET_ENABLE=1)
+ *   make bypass     # RECEIPT_DIET_ENABLE=0 바이패스 확인
+ *
+ * [미검증] 이 파일은 컴파일러가 없는 환경에서 작성되어 아직 실행해 보지 못했다.
+ * 입력은 CP949 바이트 배열로 고정(소스 인코딩과 무관).
+ */
+#include <stdio.h>
+#include <string.h>
+#include <stdint.h>
+#include "../pico1_pos_device/diet_filter.h"
+
+static const uint8_t k_input[182] = {
+  0x1B, 0x40, 0x1D, 0x21, 0x11, 0xC1, 0xD6, 0xB9, 0xAE, 0xB9, 0xF8, 0xC8,
+  0xA3, 0x3A, 0x20, 0x38, 0x36, 0x32, 0x30, 0x0A, 0x0A, 0x1B, 0x45, 0x01,
+  0xB0, 0xE1, 0xC1, 0xA6, 0xB9, 0xE6, 0xBD, 0xC4, 0x3A, 0x20, 0xB0, 0xE1,
+  0xC1, 0xA6, 0xBF, 0xCF, 0xB7, 0xE1, 0x0A, 0xBF, 0xCF, 0xB5, 0xCE, 0xBE,
+  0xD3, 0xB1, 0xDD, 0xBB, 0xA7, 0x20, 0x28, 0xB0, 0xB3, 0xB3, 0xB2, 0xC0,
+  0xBD, 0x29, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20,
+  0x20, 0x20, 0x33, 0x20, 0x20, 0x20, 0x20, 0x20, 0x37, 0x2C, 0x35, 0x30,
+  0x30, 0x0A, 0xC2, 0xCB, 0xB5, 0xE6, 0x20, 0xBE, 0xA6, 0x20, 0xB4, 0xDC,
+  0xC6, 0xCF, 0xBB, 0xA7, 0x28, 0xC0, 0xFA, 0xB4, 0xE7, 0x29, 0x20, 0x6E,
+  0x6F, 0xB9, 0xF6, 0xC5, 0xCD, 0x2E, 0x20, 0x20, 0x20, 0x33, 0x20, 0x20,
+  0x20, 0x20, 0x20, 0x39, 0x2C, 0x36, 0x30, 0x30, 0x0A, 0xC6, 0xF8, 0xBD,
+  0xC5, 0xC6, 0xF8, 0xBD, 0xC5, 0x20, 0xBF, 0xEC, 0xC0, 0xAF, 0xBA, 0xEA,
+  0xB7, 0xB9, 0xB5, 0xE5, 0x20, 0x28, 0x31, 0xB0, 0xB3, 0xB3, 0xB2, 0xC0,
+  0xBD, 0x20, 0x20, 0x20, 0x31, 0x20, 0x20, 0x20, 0x20, 0x20, 0x35, 0x2C,
+  0x35, 0x30, 0x30, 0x0A, 0x29, 0x0A, 0x0A, 0x1B, 0x64, 0x05, 0x1D, 0x56,
+  0x42, 0x00,
+};
+static const uint8_t k_name1[10] = {
+  0xBF, 0xCF, 0xB5, 0xCE, 0xBE, 0xD3, 0xB1, 0xDD, 0xBB, 0xA7,
+};
+static const uint8_t k_name2[19] = {
+  0xC6, 0xF8, 0xBD, 0xC5, 0xC6, 0xF8, 0xBD, 0xC5, 0x20, 0xBF, 0xEC, 0xC0,
+  0xAF, 0xBA, 0xEA, 0xB7, 0xB9, 0xB5, 0xE5,
+};
+
+static int find_bytes(const uint8_t* hay, size_t hn, const uint8_t* needle, size_t nn) {
+  for (size_t i = 0; i + nn <= hn; i++) {
+    if (memcmp(hay + i, needle, nn) == 0) return 1;
+  }
+  return 0;
+}
+
+int main(void) {
+  static uint8_t out[4096];
+  size_t n = rd_filter_process(k_input, sizeof(k_input), out, sizeof(out));
+
+#if RECEIPT_DIET_ENABLE == 0
+  if (n == 0) { printf("BYPASS OK (return 0)\n"); return 0; }
+  printf("FAIL: bypass 모드인데 n=%zu\n", n); return 1;
+#else
+  int fails = 0;
+  if (n == 0) { printf("FAIL: filter returned 0 (bypass)\n"); return 1; }
+
+  /* 1) 꼬리표 흔적(개남음 = B0 B3 B3 B2 C0 BD) 이 남아 있으면 실패 */
+  static const uint8_t tag[6] = { 0xB0, 0xB3, 0xB3, 0xB2, 0xC0, 0xBD };
+  if (find_bytes(out, n, tag, 6)) { printf("FAIL: 꼬리표가 남음\n"); fails++; }
+
+  /* 2) 2배 확대 정규화: GS ! 0x11 이 없어야 함 */
+  static const uint8_t gs11[3] = { 0x1D, 0x21, 0x11 };
+  static const uint8_t gs00[3] = { 0x1D, 0x21, 0x00 };
+  if (find_bytes(out, n, gs11, 3)) { printf("FAIL: GS ! 0x11 남음\n"); fails++; }
+  if (!find_bytes(out, n, gs00, 3)) { printf("FAIL: GS ! 0x00 없음\n"); fails++; }
+
+  /* 3) 연속 빈 줄 없음 */
+  static const uint8_t lflf[2] = { 0x0A, 0x0A };
+  if (find_bytes(out, n, lflf, 2)) { printf("FAIL: 빈 줄 남음\n"); fails++; }
+
+  /* 4) 끝부분: ESC d 1 + GS V 66 0 */
+  static const uint8_t tail[7] = { 0x1B, 0x64, 0x01, 0x1D, 0x56, 0x42, 0x00 };
+  if (n < sizeof(tail) || memcmp(out + n - sizeof(tail), tail, sizeof(tail)) != 0) {
+    printf("FAIL: 끝 급지/컷 부분 불일치\n"); fails++;
+  }
+
+  /* 5) 첫 품목 줄: '완두앙금빵' + 공백패딩 + '   3' + '     7,500' (42바이트) */
+  int ok1 = 0;
+  for (size_t i = 0; i + 42 <= n; i++) {
+    if (memcmp(out + i, k_name1, sizeof(k_name1)) == 0 &&
+        memcmp(out + i + 28, "   3", 4) == 0 &&
+        memcmp(out + i + 32, "     7,500", 10) == 0 &&
+        out[i + sizeof(k_name1)] == ' ') ok1 = 1;
+  }
+  if (!ok1) { printf("FAIL: 첫 품목 줄 재조립 불일치\n"); fails++; }
+
+  /* 6) 부분 꼬리표 줄(폭신폭신...) 과 ')' 꼬리 줄은 하나의 42바이트 줄로 합쳐져야 함 */
+  int ok2 = 0;
+  for (size_t i = 0; i + 42 <= n; i++) {
+    if (memcmp(out + i, k_name2, sizeof(k_name2)) == 0 &&
+        memcmp(out + i + 28, "   1", 4) == 0 &&
+        memcmp(out + i + 32, "     5,500", 10) == 0 &&
+        out[i + sizeof(k_name2)] == ' ') ok2 = 1;
+  }
+  if (!ok2) { printf("FAIL: 잘린 꼬리표 품목 줄 불일치\n"); fails++; }
+  /* ')' 만 있는 줄이 남아 있으면 실패 */
+  static const uint8_t orphan[2] = { ')', 0x0A };
+  if (find_bytes(out, n, orphan, 2)) { printf("FAIL: ')' 외톨이 줄 남음\n"); fails++; }
+
+  printf("filtered %zu -> %zu bytes, fails=%d\n", sizeof(k_input), n, fails);
+  printf("OUT hex:\n");
+  for (size_t i = 0; i < n; i++) printf("%02X%s", out[i], ((i + 1) % 16) ? " " : "\n");
+  printf("\n");
+  return fails ? 1 : 0;
+#endif
+}
